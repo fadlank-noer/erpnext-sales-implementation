@@ -1,0 +1,230 @@
+# i-Life stack — struktur mengikuti pola resmi frappe_docker
+# (configurator -> create-site -> backend/websocket/workers/scheduler -> frontend nginx -> nextjs)
+#
+#   docker compose up -d --build      # start semua (pertama: build + create site)
+#   docker compose logs -f erpnext-create-site
+#
+# ERPNext Desk : http://localhost:8006  (Administrator / admin)  — site ilife.local
+# Storefront   : http://localhost:3000
+#
+# Jalankan EITHER stack ini ATAU bench native (keduanya pakai port 8006/3000).
+
+name: erpnext-stack
+
+x-customizable-image: &customizable_image
+  image: ${CUSTOM_IMAGE:-ilife-erpnext}:${CUSTOM_TAG:-v15}
+  restart: ${RESTART_POLICY:-unless-stopped}
+
+x-depends-on-configurator: &depends_on_configurator
+  depends_on:
+    configurator:
+      condition: service_completed_successfully
+
+x-backend-defaults: &backend_defaults
+  <<: [*depends_on_configurator, *customizable_image]
+  volumes:
+    - sites:/home/frappe/frappe-bench/sites
+
+services:
+  # ------------------------------------------------------------------ database
+  postgres:
+    image: postgres:16-alpine
+    container_name: erpnext-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-admin}
+    ports:
+      # host 5433 dipakai bench native; container network pakai postgres:5432
+      - "5433:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis-cache:
+    image: redis:6.2-alpine
+    container_name: erpnext-redis-cache
+    restart: unless-stopped
+    ports:
+      - "13000:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-queue:
+    image: redis:6.2-alpine
+    container_name: erpnext-redis-queue
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "11000:6379"
+    volumes:
+      - redis-queue-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-socketio:
+    image: redis:6.2-alpine
+    container_name: erpnext-redis-socketio
+    restart: unless-stopped
+    ports:
+      - "12000:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ------------------------------------------------------------------ ERPNext
+  # Image custom: frappe/erpnext:v15 + payments + ilife_orders (lihat Dockerfile)
+  configurator:
+    <<: *backend_defaults
+    build: ./frappe-bench/apps/ilife_orders
+    entrypoint:
+      - bash
+      - -c
+    command:
+      - >
+        ls -1 apps > sites/apps.txt;
+        bench set-config -g db_host $$DB_HOST;
+        bench set-config -gp db_port $$DB_PORT;
+        bench set-config -g redis_cache "redis://$$REDIS_CACHE";
+        bench set-config -g redis_queue "redis://$$REDIS_QUEUE";
+        bench set-config -g redis_socketio "redis://$$REDIS_QUEUE";
+        bench set-config -gp socketio_port $$SOCKETIO_PORT;
+        python3 -c 'import json, os; p = "sites/common_site_config.json"; conf = json.load(open(p)); conf["allow_cors"] = ["http://localhost:3000", "http://127.0.0.1:3000"]; conf["serve_default_site"] = True; key = os.environ.get("MIDTRANS_SERVER_KEY"); conf["midtrans_server_key"] = key if key else conf.get("midtrans_server_key", ""); conf["midtrans_client_key"] = os.environ.get("MIDTRANS_CLIENT_KEY") or conf.get("midtrans_client_key", ""); open(p, "w").write(json.dumps(conf, indent=1)); print("extras written")';
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      REDIS_CACHE: redis-cache
+      REDIS_QUEUE: redis-queue
+      SOCKETIO_PORT: 9000
+      MIDTRANS_SERVER_KEY: ${MIDTRANS_SERVER_KEY:-}
+      MIDTRANS_CLIENT_KEY: ${MIDTRANS_CLIENT_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
+      redis-queue:
+        condition: service_healthy
+    restart: on-failure
+
+  # One-shot: buat site (postgres + payments + erpnext + ilife_orders) + company demo.
+  # Idempotent - skip jika site sudah ada.
+  erpnext-create-site:
+    <<: *backend_defaults
+    entrypoint:
+      - bash
+      - -c
+    command:
+      - |
+        if bench --site ${SITE_NAME} list-apps >/dev/null 2>&1; then
+          echo "Site ${SITE_NAME} sudah ada - skip create"
+        else
+          bench new-site ${SITE_NAME} \
+            --db-type postgres \
+            --db-root-username ${DB_ROOT_USER} \
+            --db-root-password ${DB_PASSWORD} \
+            --admin-password ${ADMIN_PASSWORD} \
+            --install-app payments \
+            --install-app erpnext \
+            --install-app ilife_orders
+          # fallback seed (after_install app sudah melakukan ini; idempotent)
+          mkdir -p sites/${SITE_NAME}/logs
+          cd sites && ../env/bin/python -c "import frappe; frappe.init(site='${SITE_NAME}', sites_path='.'); frappe.set_user('Administrator'); frappe.connect(); from ilife_orders.ilife.install import setup_demo_company, seed_products, seed_subscription_plan, ensure_pg_if_functions; setup_demo_company(); seed_products(); seed_subscription_plan(); ensure_pg_if_functions()" && cd ..
+          bench use ${SITE_NAME}
+          echo "=== Site ${SITE_NAME} siap: login Administrator / ${ADMIN_PASSWORD} ==="
+        fi
+    depends_on:
+      postgres:
+        condition: service_healthy
+      configurator:
+        condition: service_completed_successfully
+    restart: "no"
+
+  backend:
+    <<: *backend_defaults
+    environment:
+      GUNICORN_THREADS: ${GUNICORN_THREADS:-4}
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}
+      GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-120}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}
+    depends_on:
+      erpnext-create-site:
+        condition: service_completed_successfully
+
+  frontend:
+    <<: *customizable_image
+    command:
+      - nginx-entrypoint.sh
+    stop_signal: SIGQUIT
+    stop_grace_period: 10s
+    environment:
+      BACKEND: backend:8000
+      SOCKETIO: websocket:9000
+      # solusi resmi resolusi site: nginx mengirim X-Frappe-Site-Name
+      FRAPPE_SITE_NAME_HEADER: ${SITE_NAME}
+      NGINX_LISTEN_PORT: 8080
+      PROXY_READ_TIMEOUT: 120
+      CLIENT_MAX_BODY_SIZE: 50m
+    ports:
+      - "8006:8080"
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+    depends_on:
+      - backend
+      - websocket
+
+  websocket:
+    <<: [*depends_on_configurator, *customizable_image]
+    command:
+      - node
+      - /home/frappe/frappe-bench/apps/frappe/socketio.js
+    ports:
+      - "9000:9000"
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+
+  queue-short:
+    <<: *backend_defaults
+    command: bench worker --queue short,default
+
+  queue-long:
+    <<: *backend_defaults
+    command: bench worker --queue long,default,short
+
+  scheduler:
+    <<: *backend_defaults
+    command: bench schedule
+
+  # ------------------------------------------------------------------ Next.js
+  nextjs:
+    build: ./nextjs-app
+    image: ilife-nextjs:latest
+    container_name: erpnext-nextjs
+    ports:
+      - "3000:3000"
+    environment:
+      # SSR lewat nginx frontend (X-Frappe-Site-Name terisi otomatis)
+      FRAPPE_URL: http://frontend:8080
+      NEXT_PUBLIC_FRAPPE_URL: http://localhost:8006
+      NEXT_PUBLIC_MIDTRANS_CLIENT_KEY: ${MIDTRANS_CLIENT_KEY:-}
+      NEXT_PUBLIC_MIDTRANS_SNAP_URL: https://app.sandbox.midtrans.com/snap/snap.js
+    depends_on:
+      - frontend
+    restart: unless-stopped
+
+volumes:
+  sites:
+  postgres-data:
+  redis-queue-data:

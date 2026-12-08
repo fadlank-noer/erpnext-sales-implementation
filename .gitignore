@@ -1,0 +1,33 @@
+# ---------- secrets / env (never commit) ----------
+.env
+.env.*
+!.env.example
+nextjs-app/.env*
+!nextjs-app/.env.example
+
+# ---------- generated / dependencies ----------
+node_modules/
+.next/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# ---------- frappe bench runtime (recreated by bench / docker) ----------
+frappe-bench/env/
+frappe-bench/sites/
+frappe-bench/logs/
+frappe-bench/config/
+frappe-bench/node_modules/
+frappe-bench/archived/
+
+# ---------- third-party apps (installed via Dockerfile / bench get-app) ----------
+frappe-bench/apps/frappe/
+frappe-bench/apps/erpnext/
+frappe-bench/apps/payments/
+
+# ---------- OS / editor ----------
+.DS_Store
+.~lock.*
+Thumbs.db

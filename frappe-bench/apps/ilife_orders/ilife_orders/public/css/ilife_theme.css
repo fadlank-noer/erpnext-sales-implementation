@@ -1,0 +1,62 @@
+/* i-Life brand theme - primary #00A0E3 (desk + website) */
+
+:root {
+  --primary: #00A0E3;
+  --primary-color: #00A0E3;
+  --brand-primary: #00A0E3;
+  --primary-light: #E6F6FD;
+}
+
+/* tombol utama */
+.btn-primary,
+.btn-primary:focus,
+.btn-primary:not(:disabled):not(.disabled):active,
+.btn-primary:not(:disabled):not(.disabled):active:focus {
+  background-color: #00A0E3 !important;
+  border-color: #00A0E3 !important;
+}
+.btn-primary:hover,
+.btn-primary:not(:disabled):not(.disabled):active:hover {
+  background-color: #0088C4 !important;
+  border-color: #0088C4 !important;
+}
+
+/* link, teks, indikator */
+a,
+.text-primary,
+.text-primary:hover {
+  color: #0088C4 !important;
+}
+.bg-primary { background-color: #00A0E3 !important; }
+.indicator-blue::before,
+.indicator.blue::before { background: #00A0E3 !important; }
+
+/* form */
+.form-control:focus,
+select.form-control:focus,
+.custom-select:focus {
+  border-color: #00A0E3 !important;
+  box-shadow: 0 0 0 0.2rem rgba(0, 160, 227, 0.25) !important;
+}
+input[type="checkbox"], input[type="radio"] { accent-color: #00A0E3; }
+
+/* list & pagination aktif */
+.list-item.selected,
+.list-item.active { background-color: #E6F6FD !important; }
+.page-item.active .page-link {
+  background-color: #00A0E3 !important;
+  border-color: #00A0E3 !important;
+}
+.page-link { color: #0088C4; }
+
+/* navbar */
+.navbar .nav-link.active,
+.dropdown-item:focus,
+.dropdown-item:hover { background-color: #E6F6FD; }
+.progress-bar { background-color: #00A0E3 !important; }
+
+/* login / website */
+.btn-primary.btn-sm, .page-card .btn.btn-primary {
+  background-color: #00A0E3 !important;
+  border-color: #00A0E3 !important;
+}
