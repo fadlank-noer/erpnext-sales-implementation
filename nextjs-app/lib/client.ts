@@ -29,16 +29,28 @@ export async function apiPost<T>(
 function extractError(json: unknown): string | null {
   if (!json || typeof json !== "object") return null;
   const obj = json as Record<string, unknown>;
-  if (typeof obj.message === "string") return obj.message;
+  // Frappe mengirim ValidationError (HTTP 417) lewat _server_messages.
+  // Ambil pesan aslinya supaya customer melihat penyebab, bukan sekadar "417".
   if (Array.isArray(obj._server_messages)) {
     try {
       const msgs = (obj._server_messages as string[]).map((m) =>
         JSON.parse(m)
       ) as Array<{ message?: string }>;
-      return msgs.map((m) => m.message).join("; ") || null;
+      const text = msgs
+        .map((m) => m.message)
+        .filter(Boolean)
+        .join("; ");
+      if (text) return text;
     } catch {
-      return null;
+      /* fallthrough */
     }
+  }
+  if (typeof obj._error_message === "string") return obj._error_message;
+  if (typeof obj.message === "string") return obj.message;
+  if (typeof obj.exception === "string") {
+    // "frappe.exceptions.ValidationError: pesan" -> tampilkan pesannya saja
+    const parts = obj.exception.split(":");
+    return parts.length > 1 ? parts.slice(1).join(":").trim() : obj.exception;
   }
   return null;
 }

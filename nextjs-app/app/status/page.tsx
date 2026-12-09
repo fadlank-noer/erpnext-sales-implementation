@@ -2,8 +2,13 @@
 
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { apiPost } from "@/lib/client";
 import PayButton from "@/components/PayButton";
+import CheckPaymentButton from "@/components/CheckPaymentButton";
+import MembershipCard, {
+  SubscriptionInfo,
+} from "@/components/MembershipCard";
 
 const idr = (n: number) => "Rp" + Math.round(n || 0).toLocaleString("id-ID");
 
@@ -13,14 +18,6 @@ type Installment = {
   amount: number;
   status: string;
   paid_date: string | null;
-};
-type Subscription = {
-  name: string;
-  service_type: string;
-  start_date: string;
-  end_date: string;
-  annual_price: number;
-  status: string;
 };
 type StatusResponse = {
   order: {
@@ -42,10 +39,15 @@ type StatusResponse = {
     sales_order: string | null;
     delivery_note: string | null;
     sync_status: string;
+    is_subscription?: boolean;
+    done?: boolean;
+    quotation?: string | null;
+    signer_name?: string | null;
+    signed_at?: string;
   };
   timeline: Array<{ status: string; reached: boolean; current: boolean }>;
   installments: Installment[];
-  subscription: Subscription | null;
+  subscription: SubscriptionInfo | null;
   payment: {
     can_pay: boolean;
     has_snap_token: boolean;
@@ -102,9 +104,10 @@ function StatusView() {
           <label className="field">
             Nomor Pesanan
             <input
-              placeholder="ILF-ORD-..."
+              placeholder="CRM-OPP-2026-00008"
               value={orderId}
               onChange={(e) => setOrderId(e.target.value)}
+              autoComplete="off"
             />
           </label>
           <label className="field">
@@ -140,7 +143,8 @@ function StatusView() {
               <p className="muted">
                 {data.order.customer_name} — {data.order.purchase_type}
                 {data.order.purchase_type === "Cicilan" &&
-                  ` ${data.order.tenure_years} tahun`}
+                  ` ${data.order.tenure_years} tahun (${Number(data.order.tenure_years) * 12} bulan)`}
+                {data.order.is_subscription && " · langganan 12 bulan"}
                 {" · "}
                 Total kontrak {idr(data.order.total_amount)}
               </p>
@@ -180,15 +184,39 @@ function StatusView() {
             <div className="alert info section-gap">
               Perjanjian sudah ditandatangani — bon pre-payment{" "}
               <b>{idr(data.order.payment_due_now)}</b> menunggu pembayaran.
-              <div className="section-gap">
+              <div className="section-gap" style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                 <PayButton
                   orderId={data.order.id}
                   email={data.order.email}
                   onPaid={() => fetchStatus()}
                 />
+                <CheckPaymentButton
+                  orderId={data.order.id}
+                  email={data.order.email}
+                  onResult={() => fetchStatus()}
+                />
               </div>
+              <p className="muted" style={{ marginTop: 8 }}>
+                Sudah bayar tapi status belum berubah? Klik{" "}
+                <b>Cek Status Pembayaran</b> — sistem menanyakan langsung ke
+                Midtrans (tanpa menunggu webhook).
+              </p>
             </div>
           )}
+
+          {data.order.sales_order &&
+            !data.payment.can_pay &&
+            data.order.status !== "Done" &&
+            !data.subscription && (
+              <div className="section-gap">
+                <CheckPaymentButton
+                  orderId={data.order.id}
+                  email={data.order.email}
+                  onResult={() => fetchStatus()}
+                  label="Cek Status Pembayaran Midtrans"
+                />
+              </div>
+            )}
 
           {data.order.sales_order && (
             <p className="muted section-gap">
@@ -204,7 +232,8 @@ function StatusView() {
             </p>
           )}
 
-          {data.installments.length > 0 && (
+          {data.order.purchase_type === "Cicilan" &&
+            data.installments.length > 0 && (
             <div className="section-gap">
               <h3 style={{ margin: "0 0 8px", fontSize: 16 }}>
                 Jadwal Cicilan ({data.installments.length} bulan)
@@ -237,16 +266,26 @@ function StatusView() {
           )}
 
           {data.subscription && (
-            <div className="alert ok section-gap">
-              <b>Subscription aktif:</b> {data.subscription.service_type} ·{" "}
-              {data.subscription.start_date} s/d {data.subscription.end_date} ·{" "}
-              {idr(data.subscription.annual_price)}/tahun
+            <div className="section-gap">
+              <MembershipCard subscription={data.subscription} />
+              <p className="muted" style={{ marginTop: 8 }}>
+                <Link
+                  href={`/subscription?order=${encodeURIComponent(
+                    data.order.id
+                  )}&email=${encodeURIComponent(data.order.email)}`}
+                >
+                  Buka halaman Membership →
+                </Link>
+              </p>
             </div>
           )}
 
-          {data.order.status === "Done" && data.installments.length === 0 && (
+          {(data.order.done || data.order.status === "Done") && (
             <div className="alert ok section-gap">
-              Pesanan selesai (Beli Putus). Terima kasih!
+              Pesanan selesai
+              {data.order.is_subscription
+                ? " — membership Anda tetap aktif sesuai periode di atas."
+                : " (Beli Putus). Terima kasih!"}
             </div>
           )}
         </div>

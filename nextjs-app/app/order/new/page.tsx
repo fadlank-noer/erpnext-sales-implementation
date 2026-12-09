@@ -31,7 +31,6 @@ function OrderForm() {
     "Beli Putus"
   );
   const [tenure, setTenure] = useState("3");
-  const [withSubscription, setWithSubscription] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -55,6 +54,9 @@ function OrderForm() {
 
   const product = products.find((p) => p.code === productCode);
   const plan = product?.plans.find((pl) => pl.tenure_years === tenure);
+  // Produk layanan langganan (mis. SVC-FILTER) hanya punya satu skema:
+  // Subscription 12 bulan. Tidak ada pilihan Beli Putus / Cicilan.
+  const isSubscription = product?.product_type === "Subscription";
 
   const submit = async () => {
     setError(null);
@@ -68,9 +70,11 @@ function OrderForm() {
         "ilife_orders.ilife.api.public.create_consultation",
         {
           product_code: productCode,
-          purchase_type: purchaseType,
-          tenure_years: purchaseType === "Cicilan" ? tenure : "",
-          include_subscription: product?.product_type === "Subscription" ? 0 : withSubscription ? 1 : 0,
+          purchase_type: isSubscription ? "Subscription" : purchaseType,
+          tenure_years:
+            !isSubscription && purchaseType === "Cicilan" ? tenure : "",
+          // add-on subscription dihapus dari alur; hanya produk layanan yang langganan
+          include_subscription: isSubscription ? 1 : 0,
           customer_name: name,
           email,
           phone,
@@ -130,79 +134,85 @@ function OrderForm() {
             Produk
             <select
               value={productCode}
-              onChange={(e) => {
-                  setProductCode(e.target.value);
-                  if (products.find((p) => p.code === e.target.value)?.product_type === "Subscription") {
-                    setWithSubscription(false);
-                  }
-                }}
+              onChange={(e) => setProductCode(e.target.value)}
             >
               {products.map((p) => (
                 <option key={p.code} value={p.code}>
-                  {p.product_name} — {idr(p.outright_price)}
+                  {p.product_name} —{" "}
+                  {p.product_type === "Subscription"
+                    ? `${idr(p.subscription_price || p.outright_price)}/tahun`
+                    : idr(p.outright_price)}
                 </option>
               ))}
             </select>
           </label>
 
-          <div className="field full">
-            Skema Pembelian
-            <div className="radio-row">
-              <label
-                className={`radio-card ${purchaseType === "Beli Putus" ? "checked" : ""}`}
-              >
-                <input
-                  type="radio"
-                  checked={purchaseType === "Beli Putus"}
-                  onChange={() => setPurchaseType("Beli Putus")}
-                />
-                Beli Putus — {product ? idr(product.outright_price) : "-"}
-              </label>
-              <label
-                className={`radio-card ${purchaseType === "Cicilan" ? "checked" : ""}`}
-              >
-                <input
-                  type="radio"
-                  checked={purchaseType === "Cicilan"}
-                  onChange={() => setPurchaseType("Cicilan")}
-                />
-                Cicilan + servis filter + garansi penuh
-              </label>
+          {isSubscription ? (
+            <div className="field full">
+              Skema
+              <div className="radio-row">
+                <label className="radio-card checked">
+                  <input type="radio" checked readOnly />
+                  Subscription 12 bulan —{" "}
+                  {idr(product?.subscription_price || product?.outright_price || 0)}
+                  /tahun
+                </label>
+              </div>
+              <p className="muted" style={{ margin: "6px 0 0" }}>
+                Paket layanan langganan: servis filter &amp; pembersihan unit
+                on-demand. Aktif setelah pembayaran diterima.
+              </p>
             </div>
-          </div>
+          ) : (
+            <div className="field full">
+              Skema Pembelian
+              <div className="radio-row">
+                <label
+                  className={`radio-card ${purchaseType === "Beli Putus" ? "checked" : ""}`}
+                >
+                  <input
+                    type="radio"
+                    checked={purchaseType === "Beli Putus"}
+                    onChange={() => setPurchaseType("Beli Putus")}
+                  />
+                  Beli Putus — {product ? idr(product.outright_price) : "-"}
+                </label>
+                <label
+                  className={`radio-card ${purchaseType === "Cicilan" ? "checked" : ""}`}
+                >
+                  <input
+                    type="radio"
+                    checked={purchaseType === "Cicilan"}
+                    onChange={() => setPurchaseType("Cicilan")}
+                  />
+                  Cicilan + servis filter + garansi penuh
+                </label>
+              </div>
+            </div>
+          )}
 
-          {purchaseType === "Cicilan" && (
+          {!isSubscription && purchaseType === "Cicilan" && (
             <>
               <label className="field">
-                Tenor
+                Lama Cicilan
                 <select value={tenure} onChange={(e) => setTenure(e.target.value)}>
-                  <option value="3">3 tahun</option>
-                  <option value="5">5 tahun</option>
-                  <option value="7">7 tahun</option>
+                  <option value="3">3 tahun (36 bulan)</option>
+                  <option value="5">5 tahun (60 bulan)</option>
+                  <option value="7">7 tahun (84 bulan)</option>
                 </select>
               </label>
               <div className="field" style={{ alignSelf: "end" }}>
                 <span className="badge info">
                   {plan
-                    ? `DP ${idr(plan.down_payment)} + ${idr(plan.monthly_amount)}/bln`
+                    ? `DP ${idr(plan.down_payment)} + ${idr(plan.monthly_amount)}/bulan`
                     : "-"}
+                </span>
+                <span className="muted" style={{ marginTop: 4 }}>
+                  Jadwal cicilan {Number(tenure) * 12} bulan akan tercatat di
+                  Sales Order ERPNext.
                 </span>
               </div>
             </>
-          )}
-
-          {product?.product_type !== "Subscription" && (
-            <div className="field full">
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={withSubscription}
-                  onChange={(e) => setWithSubscription(e.target.checked)}
-                />
-                Tambah subscription on-demand filter &amp; servis (Rp
-                {idr(product?.subscription_price ?? 1500000)}/tahun)
-              </label>
-            </div>
           )}
 
           <label className="field">

@@ -60,6 +60,8 @@ def after_install():
     seed_products()
     seed_subscription_plan()
     create_custom_fields()
+    sync_custom_fields()
+    migrate_sales_order_flags()
     create_mode_of_payment()
     create_website_theme()
     configure_sidebar()
@@ -178,7 +180,7 @@ CUSTOM_FIELDS = {
     "Opportunity": [
         dict(fieldname="ilife_product_code", label="Produk Diminati", fieldtype="Data"),
         dict(fieldname="ilife_purchase_type", label="Skema Pembelian", fieldtype="Select",
-             options="Beli Putus\nCicilan"),
+             options="Beli Putus\nCicilan\nSubscription"),
         dict(fieldname="ilife_tenure", label="Tenor (Tahun)", fieldtype="Select", options="\n3\n5\n7"),
         dict(fieldname="ilife_include_subscription", label="Subscription On-Demand", fieldtype="Check"),
         dict(fieldname="ilife_consultation_note", label="Catatan Konsultasi", fieldtype="Small Text"),
@@ -189,11 +191,13 @@ CUSTOM_FIELDS = {
     "Quotation": [
         dict(fieldname="ilife_opportunity", label="i-Life Opportunity", fieldtype="Link",
              options="Opportunity"),
-        dict(fieldname="ilife_sign_url", label="Sign URL", fieldtype="Small Text"),
+        dict(fieldname="ilife_sign_url", label="Link Tanda Tangan", fieldtype="Data",
+             options="URL", read_only=1, in_list_view=1,
+             description="Link customer (storefront Next.js) - tinggal copy & kirim"),
         dict(fieldname="ilife_email", label="i-Life Email", fieldtype="Data"),
         dict(fieldname="ilife_customer_name", label="i-Life Customer Name", fieldtype="Data"),
         dict(fieldname="ilife_purchase_type", label="Skema Pembelian", fieldtype="Select",
-             options="Beli Putus\nCicilan", default="Beli Putus"),
+             options="Beli Putus\nCicilan\nSubscription", default="Beli Putus"),
         dict(fieldname="ilife_tenure", label="Tenor (Tahun)", fieldtype="Select", options="\n3\n5\n7"),
         dict(fieldname="ilife_include_subscription", label="Subscription On-Demand", fieldtype="Check"),
         dict(fieldname="ilife_consultation_note", label="Catatan Konsultasi", fieldtype="Small Text"),
@@ -202,7 +206,10 @@ CUSTOM_FIELDS = {
         dict(fieldname="ilife_sign_token", label="Sign Token", fieldtype="Data"),
         dict(fieldname="ilife_token_expiry", label="Token Expiry", fieldtype="Datetime"),
         dict(fieldname="ilife_signer_name", label="Signer Name", fieldtype="Data"),
-        dict(fieldname="ilife_signature", label="Signature", fieldtype="Attach Image"),
+        # Fieldtype "Signature" = electronic signature native Frappe/ERPNext
+        # (docs.frappe.io/erpnext/electronic-signature): canvas jSignature di desk,
+        # nilai tersimpan sebagai data URL (base64 png).
+        dict(fieldname="ilife_signature", label="Signature", fieldtype="Signature"),
         dict(fieldname="ilife_signature_hash", label="Signature Hash", fieldtype="Data"),
         dict(fieldname="ilife_signed_at", label="Signed At", fieldtype="Datetime"),
         dict(fieldname="ilife_signer_ip", label="Signer IP", fieldtype="Data"),
@@ -213,11 +220,27 @@ CUSTOM_FIELDS = {
              options="Quotation"),
         dict(fieldname="ilife_delivery_note", label="i-Life Delivery Note", fieldtype="Link",
              options="Delivery Note"),
-        dict(fieldname="ilife_include_subscription", label="Subscription On-Demand", fieldtype="Check"),
+        # pengganti ilife_include_subscription: menandai order ini langganan
+        # (layanan) atau pembelian produk. Diisi otomatis saat SO dibuat.
+        dict(fieldname="is_subscription", label="Subscription Order", fieldtype="Check",
+             read_only=1, in_list_view=1,
+             description="1 = order langganan/layanan, 0 = pembelian produk"),
+        dict(fieldname="ilife_purchase_type", label="Skema Pembelian", fieldtype="Select",
+             options="Beli Putus\nCicilan\nSubscription", read_only=1, in_list_view=1),
+        dict(fieldname="ilife_tenure", label="Tenor (Tahun)", fieldtype="Select",
+             options="\n3\n5\n7", read_only=1, in_list_view=1),
+        dict(fieldname="ilife_subscription", label="i-Life Subscription", fieldtype="Link",
+             options="Subscription", read_only=1),
+        dict(fieldname="ilife_done", label="i-Life Done", fieldtype="Check", read_only=1),
         dict(fieldname="ilife_snap_token", label="Snap Token", fieldtype="Data"),
         dict(fieldname="ilife_midtrans_order_id", label="Midtrans Order ID", fieldtype="Data"),
         dict(fieldname="ilife_payment_status", label="Payment Status", fieldtype="Select",
              options="\nPending\nSettlement\nCapture\nMock\nFailed"),
+    ],
+    "Subscription": [
+        # link ke Sales Order asal -> dipakai utk idempotensi & status customer
+        dict(fieldname="ilife_sales_order", label="i-Life Sales Order", fieldtype="Link",
+             options="Sales Order", read_only=1, in_list_view=1),
     ],
     "Payment Request": [
         dict(fieldname="ilife_snap_token", label="Snap Token", fieldtype="Data"),
@@ -252,6 +275,118 @@ def create_custom_fields():
             # schema sync di on_update tetap berjalan.
             cf.flags.ignore_validate = 1
             cf.insert(ignore_permissions=True)
+    frappe.db.commit()
+
+
+def sync_custom_fields():
+    """Sinkronkan properti custom field yang SUDAH ada (idempotent).
+
+    Dipakai saat upgrade app pada site lama: mis. ilife_signature berubah dari
+    "Attach Image" -> "Signature" (electronic signature native, lihat
+    docs.frappe.io/erpnext/electronic-signature) dan ilife_sign_url menjadi
+    kolom list view. Aman dipanggil berulang.
+
+    Catatan: memakai db.set_value + updatedb (bukan doc.save) karena
+    get_diff() di frappe 15.130 gagal saat fieldtype ikut berubah.
+    """
+    changed = []
+    touched = set()
+    for doctype, fields in CUSTOM_FIELDS.items():
+        for df in fields:
+            cf_name = f"{doctype}-{df['fieldname']}"
+            if not frappe.db.exists("Custom Field", cf_name):
+                continue
+            keys = [k for k in df if k != "fieldname"]
+            current = frappe.db.get_value("Custom Field", cf_name, keys, as_dict=True) or {}
+            updates = {
+                key: df[key]
+                for key in keys
+                if (current.get(key) if isinstance(current, dict) else getattr(current, key, None))
+                != df[key]
+            }
+            if not updates:
+                continue
+            frappe.db.set_value("Custom Field", cf_name, updates)
+            changed.append(cf_name)
+            touched.add(doctype)
+
+    frappe.db.commit()
+    for doctype in touched:
+        frappe.clear_cache(doctype=doctype)
+        frappe.db.updatedb(doctype)
+    if changed:
+        print("custom field disinkronkan:", ", ".join(changed))
+    return changed
+
+
+def backfill_sign_urls():
+    """Isi ilife_sign_url absolut (storefront) utk dokumen lama yang hanya punya
+    token / link relatif. Idempotent."""
+    from ilife_orders.ilife.utils import sign_page_url
+
+    for row in frappe.get_all(
+        "Quotation",
+        filters={"ilife_sign_token": ["is", "set"]},
+        fields=["name", "ilife_sign_token", "ilife_sign_url"],
+    ):
+        token = (row.ilife_sign_token or "").strip()
+        if not token:
+            continue
+        url = sign_page_url(token)
+        if row.ilife_sign_url != url:
+            frappe.db.set_value("Quotation", row.name, "ilife_sign_url", url, update_modified=False)
+    frappe.db.commit()
+
+
+def migrate_sales_order_flags():
+    """Hapus field lama `ilife_include_subscription` di Sales Order dan isi
+    kolom pengganti: is_subscription / ilife_purchase_type / ilife_tenure.
+
+    Kolom baru membuat sales rep langsung tahu order ini pembelian produk
+    (Beli Putus / Cicilan N tahun) atau langganan. Idempotent."""
+    deprecated = "Sales Order-ilife_include_subscription"
+    if frappe.db.exists("Custom Field", deprecated):
+        frappe.delete_doc("Custom Field", deprecated, force=True, ignore_permissions=True)
+        frappe.db.commit()
+
+    if not frappe.db.has_column("Sales Order", "is_subscription"):
+        return  # custom field belum ter-sync, jalankan create_custom_fields dulu
+
+    for row in frappe.get_all(
+        "Sales Order",
+        fields=["name", "ilife_quotation", "is_subscription", "ilife_purchase_type", "ilife_tenure"],
+        limit_page_length=0,
+    ):
+        quotation = (
+            frappe.get_doc("Quotation", row.ilife_quotation) if row.ilife_quotation else None
+        )
+        items = (
+            frappe.get_all(
+                "Sales Order Item", filters={"parent": row.name}, pluck="item_code"
+            )
+            if not quotation
+            else [i.item_code for i in quotation.items]
+        )
+        item_is_subscription = any(
+            frappe.db.get_value("Item", code, "ilife_product_type") == "Subscription"
+            for code in (items or [])
+            if code
+        )
+        purchase_type = (
+            (quotation.ilife_purchase_type if quotation else None)
+            or ("Subscription" if item_is_subscription else "Beli Putus")
+        )
+        is_subscription = 1 if (purchase_type == "Subscription" or item_is_subscription) else 0
+        tenure = (quotation.ilife_tenure if quotation else "") or ""
+        updates = {}
+        if int(row.is_subscription or 0) != is_subscription:
+            updates["is_subscription"] = is_subscription
+        if (row.ilife_purchase_type or "") != purchase_type:
+            updates["ilife_purchase_type"] = purchase_type
+        if (row.ilife_tenure or "") != (tenure or ""):
+            updates["ilife_tenure"] = tenure
+        if updates:
+            frappe.db.set_value("Sales Order", row.name, updates, update_modified=False)
     frappe.db.commit()
 
 
@@ -684,4 +819,6 @@ def seed_data_compat():
     setup_demo_company()
     seed_products()
     create_custom_fields()
+    sync_custom_fields()
+    migrate_sales_order_flags()
     create_mode_of_payment()

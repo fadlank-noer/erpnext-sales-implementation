@@ -31,6 +31,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <nav className="nav">
               <Link href="/">Produk</Link>
               <Link href="/status">Cek Status Pesanan</Link>
+              <Link href="/subscription">Membership</Link>
             </nav>
           </div>
         </header>

@@ -25,5 +25,18 @@ def agreement_expiry_days() -> int:
     return int(frappe.conf.get("ilife_agreement_expiry_days") or 3)
 
 
+def get_storefront_url() -> str:
+    """Base URL storefront Next.js (halaman customer). Diatur sekali:
+        bench set-config -g ilife_storefront_url http://localhost:3000
+    Dipakai untuk membentuk link tanda tangan absolut yang siap dibagikan."""
+    url = (frappe.conf.get("ilife_storefront_url") or "http://localhost:3000").strip()
+    return url.rstrip("/")
+
+
+def sign_page_url(token: str) -> str:
+    """Link tanda tangan absolut utk customer (Next.js /sign/<token>)."""
+    return f"{get_storefront_url()}/sign/{(token or '').strip()}"
+
+
 def rupiah(value) -> str:
     return f"Rp{int(value or 0):,}".replace(",", ".")

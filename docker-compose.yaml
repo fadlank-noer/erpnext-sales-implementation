@@ -101,7 +101,7 @@ services:
         bench set-config -g redis_queue "redis://$$REDIS_QUEUE";
         bench set-config -g redis_socketio "redis://$$REDIS_QUEUE";
         bench set-config -gp socketio_port $$SOCKETIO_PORT;
-        python3 -c 'import json, os; p = "sites/common_site_config.json"; conf = json.load(open(p)); conf["allow_cors"] = ["http://localhost:3000", "http://127.0.0.1:3000"]; conf["serve_default_site"] = True; key = os.environ.get("MIDTRANS_SERVER_KEY"); conf["midtrans_server_key"] = key if key else conf.get("midtrans_server_key", ""); conf["midtrans_client_key"] = os.environ.get("MIDTRANS_CLIENT_KEY") or conf.get("midtrans_client_key", ""); open(p, "w").write(json.dumps(conf, indent=1)); print("extras written")';
+        python3 -c 'import json, os; p = "sites/common_site_config.json"; conf = json.load(open(p)); conf["allow_cors"] = ["http://localhost:3000", "http://127.0.0.1:3000"]; conf["serve_default_site"] = True; conf["ilife_storefront_url"] = os.environ.get("ILIFE_STOREFRONT_URL") or conf.get("ilife_storefront_url") or "http://localhost:3000"; key = os.environ.get("MIDTRANS_SERVER_KEY"); conf["midtrans_server_key"] = key if key else conf.get("midtrans_server_key", ""); conf["midtrans_client_key"] = os.environ.get("MIDTRANS_CLIENT_KEY") or conf.get("midtrans_client_key", ""); open(p, "w").write(json.dumps(conf, indent=1)); print("extras written")';
     environment:
       DB_HOST: postgres
       DB_PORT: 5432
@@ -110,6 +110,8 @@ services:
       SOCKETIO_PORT: 9000
       MIDTRANS_SERVER_KEY: ${MIDTRANS_SERVER_KEY:-}
       MIDTRANS_CLIENT_KEY: ${MIDTRANS_CLIENT_KEY:-}
+      # base URL storefront Next.js -> dipakai untuk link tanda tangan customer
+      ILIFE_STOREFRONT_URL: ${ILIFE_STOREFRONT_URL:-http://localhost:3000}
     depends_on:
       postgres:
         condition: service_healthy
@@ -218,8 +220,9 @@ services:
       # SSR lewat nginx frontend (X-Frappe-Site-Name terisi otomatis)
       FRAPPE_URL: http://frontend:8080
       NEXT_PUBLIC_FRAPPE_URL: http://localhost:8006
+      # dibaca saat runtime oleh /api/payment-config (tidak perlu rebuild)
       NEXT_PUBLIC_MIDTRANS_CLIENT_KEY: ${MIDTRANS_CLIENT_KEY:-}
-      NEXT_PUBLIC_MIDTRANS_SNAP_URL: https://app.sandbox.midtrans.com/snap/snap.js
+      NEXT_PUBLIC_MIDTRANS_SNAP_URL: ${MIDTRANS_SNAP_URL:-https://app.sandbox.midtrans.com/snap/snap.js}
     depends_on:
       - frontend
     restart: unless-stopped

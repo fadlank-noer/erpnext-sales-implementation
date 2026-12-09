@@ -46,14 +46,14 @@ erDiagram
         string ilife_sign_token UK
         datetime ilife_token_expiry
         string ilife_signer_name
-        attach_image ilife_signature
+        signature ilife_signature "PNG data URL"
         string ilife_signature_hash
         datetime ilife_signed_at
         string ilife_signer_ip
         string ilife_signer_user_agent
         string ilife_email
         string ilife_customer_name
-        string ilife_sign_url
+        string ilife_sign_url "storefront URL"
         int docstatus
     }
 
@@ -98,9 +98,11 @@ erDiagram
         string customer FK
         string ilife_quotation FK
         string ilife_delivery_note FK
-        string ilife_purchase_type
-        string ilife_tenure
-        bool ilife_include_subscription
+        string ilife_purchase_type "Beli Putus / Cicilan / Subscription"
+        string ilife_tenure "3 / 5 / 7"
+        bool is_subscription
+        bool ilife_done
+        string ilife_subscription FK
         string ilife_snap_token
         string ilife_midtrans_order_id
         string ilife_payment_status
@@ -162,6 +164,14 @@ erDiagram
         string status
         date start_date
         date end_date
+        string ilife_sales_order FK
+        table plans
+    }
+
+    SUBSCRIPTION_PLAN_DETAIL {
+        string parent FK
+        string plan FK
+        int qty
     }
 
     SUBSCRIPTION_PLAN {
@@ -170,13 +180,6 @@ erDiagram
         currency cost
         string billing_interval
         int billing_interval_count
-    }
-
-    FILE {
-        string name PK
-        string attached_to_doctype
-        string attached_to_name FK
-        string file_url
     }
 
     %% ---- consultation intake (customer -> ERPNext) ----
@@ -191,7 +194,6 @@ erDiagram
 
     %% ---- quote & sign ----
     QUOTATION ||--|{ QUOTATION_ITEM : "contains"
-    QUOTATION ||--o| FILE : "signature image"
     QUOTATION ||--o| SALES_ORDER : "converted on sign"
     LEAD ||--o| CUSTOMER : "converted on sign"
 
@@ -199,13 +201,15 @@ erDiagram
     SALES_ORDER ||--|{ SALES_ORDER_ITEM : "contains"
     SALES_ORDER ||--|{ PAYMENT_SCHEDULE : "native installment schedule"
     SALES_ORDER ||--o| PAYMENT_REQUEST : "pre-payment bill (DP)"
-    PAYMENT_REQUEST ||--o| PAYMENT_ENTRY : "settled via Midtrans"
+    PAYMENT_REQUEST ||--o| PAYMENT_ENTRY : "settled via status polling"
     SALES_ORDER ||--o{ PAYMENT_ENTRY : "reconciled"
 
     %% ---- fulfilment & recurring service ----
     SALES_ORDER ||--o| DELIVERY_NOTE : "delivered"
     DELIVERY_NOTE ||--|{ DELIVERY_NOTE_ITEM : "contains"
-    SALES_ORDER ||--o| SUBSCRIPTION : "activates service"
+    SALES_ORDER ||--o| SUBSCRIPTION : "membership"
+    SUBSCRIPTION ||--|{ SUBSCRIPTION_PLAN_DETAIL : "billing lines"
+    SUBSCRIPTION_PLAN_DETAIL }o--|| SUBSCRIPTION_PLAN : "plan"
     SUBSCRIPTION }o--|| SUBSCRIPTION_PLAN : "uses"
     SUBSCRIPTION_PLAN ||--|| ITEM : "SVC-FILTER"
 ```
@@ -226,7 +230,7 @@ flowchart LR
         CFG["configurator (one-shot)"]
         CS["create-site (one-shot)"]
     end
-    MID["Midtrans Snap API + webhook"]
+    MID["Midtrans Snap API (status polling)"]
 
     SF -- "REST (guest APIs)" --> NGX
     SF -- "SSR fetch" --> NGX
@@ -237,8 +241,8 @@ flowchart LR
     BE --> RC[(redis-cache)]
     QS --> RQ
     SCH --> RQ
-    BE -- "Snap token / status API" --> MID
-    MID -- "webhook (sha512)" --> BE
+    BE -- "POST Snap token" --> MID
+    BE -- "GET /v2/{order}/status (poll)" --> MID
 ```
 
 ## Flow sequence — consultation to done
@@ -259,9 +263,11 @@ sequenceDiagram
     API->>API: Quotation submitted (Signed) + Sales Order created
     C->>API: POST create_snap_token → Midtrans Snap
     C->>M: pays DP
-    M->>API: webhook (sha512 verified) / client confirm
+    C->>API: POST check_payment_status (poll Midtrans Status API)
+    API->>M: GET /v2/{order_id}/status
+    M-->>API: transaction_status = settlement
     API->>API: Payment Entry created, Paid
+    API->>API: Subscription (membership) activated
     R->>API: start_delivery → Delivery Note (draft)
     R->>API: complete_delivery → DN submitted (Done)
-    API->>API: Subscription activated (service item, yearly)
 ```

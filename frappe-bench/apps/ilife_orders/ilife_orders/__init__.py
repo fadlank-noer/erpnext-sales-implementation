@@ -193,3 +193,56 @@ try:
     _patch_pg_item_query()
 except Exception:
     pass
+
+
+def _patch_pg_sre_reserved_warehouses():
+    """erpnext 15.128 + PostgreSQL: get_sre_reserved_warehouses_for_voucher memakai
+    SELECT DISTINCT warehouse ... ORDER BY creation -> Postgres menolak
+    ("for SELECT DISTINCT, ORDER BY expressions must appear in select list").
+    Ini terpanggil saat Delivery Note punya referensi Sales Order Item, sehingga
+    submit Delivery Note gagal. Patch: select creation ikut, dedupe di Python."""
+    try:
+        from erpnext.stock.doctype.stock_reservation_entry import (
+            stock_reservation_entry as sre_mod,
+        )
+    except ImportError:
+        return
+
+    original = getattr(sre_mod, "get_sre_reserved_warehouses_for_voucher", None)
+    if original is None or getattr(original, "_ilife_pg_patched", False):
+        return
+
+    def patched(voucher_type, voucher_no, voucher_detail_no=None):
+        import frappe as _frappe
+
+        sre = _frappe.qb.DocType("Stock Reservation Entry")
+        query = (
+            _frappe.qb.from_(sre)
+            .select(sre.warehouse, sre.creation)
+            .distinct()
+            .where(
+                (sre.docstatus == 1)
+                & (sre.voucher_type == voucher_type)
+                & (sre.voucher_no == voucher_no)
+                & (sre.status.notin(["Delivered", "Cancelled"]))
+            )
+            .orderby(sre.creation)
+        )
+        if voucher_detail_no:
+            query = query.where(sre.voucher_detail_no == voucher_detail_no)
+
+        rows = query.run(as_list=True) or []
+        out = []
+        for warehouse, _creation in rows:
+            if warehouse and warehouse not in out:
+                out.append(warehouse)
+        return out
+
+    patched._ilife_pg_patched = True
+    sre_mod.get_sre_reserved_warehouses_for_voucher = patched
+
+
+try:
+    _patch_pg_sre_reserved_warehouses()
+except Exception:
+    pass

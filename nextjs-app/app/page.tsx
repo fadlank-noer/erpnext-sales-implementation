@@ -16,6 +16,7 @@ type Product = {
   outright_price: number;
   subscription_price: number;
   warranty_years: number;
+  product_type?: string;
   plans: Plan[];
 };
 
@@ -48,47 +49,71 @@ export default async function Home() {
       )}
 
       <div className="grid-products">
-        {products.map((p) => (
-          <div key={p.name} className="card product-card">
-            <span className="product-code">{p.code}</span>
-            <h3 className="product-name">{p.product_name}</h3>
-            <p className="product-desc">{p.description}</p>
+        {products.map((p) => {
+          const isSubscription = p.product_type === "Subscription";
+          return (
+            <div key={p.name} className="card product-card">
+              <span className="product-code">{p.code}</span>
+              <h3 className="product-name">{p.product_name}</h3>
+              <p className="product-desc">{p.description}</p>
 
-            <div className="price-row">
-              <span className="price-big">{idr(p.outright_price)}</span>
-              <span className="price-label">Beli Putus (produk saja)</span>
+              {isSubscription ? (
+                <>
+                  <div className="price-row">
+                    <span className="price-big">
+                      {idr(p.subscription_price || p.outright_price)}
+                    </span>
+                    <span className="price-label">per 12 bulan (langganan)</span>
+                  </div>
+                  <ul className="plan-bullets">
+                    <li>Servis filter &amp; pembersihan unit on-demand</li>
+                    <li>Berlaku 12 bulan, dapat diperpanjang</li>
+                    <li>Aktif setelah pembayaran diterima</li>
+                  </ul>
+                  <span className="muted">
+                    Membership tercatat otomatis di akun Anda setelah pembayaran.
+                  </span>
+                </>
+              ) : (
+                <>
+                  <div className="price-row">
+                    <span className="price-big">{idr(p.outright_price)}</span>
+                    <span className="price-label">Beli Putus (produk saja)</span>
+                  </div>
+
+                  <table className="plan-table">
+                    <thead>
+                      <tr>
+                        <th>Cicilan</th>
+                        <th>DP</th>
+                        <th>Per Bulan</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {p.plans.map((pl) => (
+                        <tr key={pl.tenure_years}>
+                          <td>{pl.tenure_years} tahun</td>
+                          <td>{idr(pl.down_payment)}</td>
+                          <td>{idr(pl.monthly_amount)}/bln</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+
+                  <span className="muted">
+                    Cicilan termasuk paket servis filter &amp; garansi penuh selama
+                    masa tenor. Subscription on-demand: {idr(p.subscription_price)}
+                    /tahun.
+                  </span>
+                </>
+              )}
+
+              <Link className="btn" href={`/order/new?product=${p.code}`}>
+                {isSubscription ? "Berlangganan" : "Ajukan Konsultasi"}
+              </Link>
             </div>
-
-            <table className="plan-table">
-              <thead>
-                <tr>
-                  <th>Cicilan</th>
-                  <th>DP</th>
-                  <th>Per Bulan</th>
-                </tr>
-              </thead>
-              <tbody>
-                {p.plans.map((pl) => (
-                  <tr key={pl.tenure_years}>
-                    <td>{pl.tenure_years} tahun</td>
-                    <td>{idr(pl.down_payment)}</td>
-                    <td>{idr(pl.monthly_amount)}/bln</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            <span className="muted">
-              Cicilan termasuk paket servis filter &amp; garansi penuh selama
-              masa tenor. Subscription on-demand: {idr(p.subscription_price)}
-              /tahun.
-            </span>
-
-            <Link className="btn" href={`/order/new?product=${p.code}`}>
-              Ajukan Konsultasi
-            </Link>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </main>
   );
